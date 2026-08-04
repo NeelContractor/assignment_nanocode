@@ -1,0 +1,82 @@
+We're building a mini coding agent from scratch in Python, one small stop at a time, so i can explain each piece on camera. Rules: build ONLY what i ask each turn, nothing shead. Keep every file minimal and readable - no extra abstractions, no error handling i didn't ask for, no logging.
+
+Use OpenRouter:
+client - base_url="https://openrouter.ai/api/v1"
+After eash step, stop and wait for me. Confirm you understand in one line.
+
+api key: sk-or-v1-.....
+use this model: poolside/laguna-s-2.1:free
+
+---
+
+Step 1. Create `nanocode.py`: a loop that reads a line from me, sends the whole conversation to the model via `client.chat.completion.create(..., stream=True)`,
+stream the reply to the terminal token by token (iterate the chunks, print `chunk.choices[0].delta.content`), and appends the reply to the history. No tools yet. then stop
+
+---
+
+can you test this by sends it a message
+
+---
+
+Step 2: Two things. (a) A `Tool` base class with: `name`, `description`, `parameters` (a JSON-schema dict for the arguments), `is_read_only` (bool), and and `execute(args: dict) -> str` method. Add a helper that renders it into OpenAI tool format: `{"type":"function":{"name","description","parameters"}}`. (b) A `ReadFileTool(Tool)` that reads a file from disk and returns its contents; it's read-only. Don't wire it into the loop yet - just define them. then stop
+
+---
+
+Step 3. Wire tools into the loop. Pass the tools (rendered format) to `chat.completions.create`. After each response: if `finish_reason == "tool_calls"`, for each `message.tool_calls` item - `json.loads` its `function.arguments`, run the matching tool's `execute`, then append the assistant message AND a `{"role":"tool", "tool_call_id": <the call id>, "content": <result>}` message back into `messages` - and loop again. If `finish_reason == "stop"`, print the text and wait for me. Register `ReadFileTool`. Then stop.
+
+---
+
+ask the file to read nanocode.py and then summarize it as a test.
+
+---
+
+Step 4. Add three more tools, same base class: `WriteFileTool` (write a file, NOT read-only), `EditFileTool` (replace an exact old string with a new one in a file - and if the old string isn't found, return an error instead of writing; not read-only), and `GrepTool` (search files for a regex, read-only). Register all the three. Then stop
+
+---
+
+Step 5. Add `BashTool` (runs a shell command via subprocess, returns stdout+stderr; NOT read-only). then add a permission gate in the loop; before executing any tool where `is_read_only` is False, print the tool name and its arguments and ask me `[y/n]`. If i say no, send back "user denied" as that tool's `role:tool` result instead of running it. Read-only tools run without asking. then stop.
+
+---
+
+lets test the permission works
+
+---
+
+Step 6. Add a system message as the first intem in `message` (role `"system"`), build once at startup from three parts: (a) a short identity + behavior string ("You are nanocode, a terminal coding agent. Be concise. Prefer tools over guessing."), (b) an environment block - the cwd, the OS, and a listing of the files in the cwd, and (c) if a file named `NANOCODE.md` exists in the cwd, it's full contents under a "Project instructions" heading. Then stop.
+
+---
+
+Step 7. Add a `TodoWriteTool`. Its parameters are a list of items, each `{content, status}` where status is `"pending" | "in_progess" | "done"`. Its `execute` just stores the list and returns it rendered as a checklist. Treat it as read-only for permissions (it changes nothing on disk) so it never prompts. Register it, and one line to the system prompt telling the model to use it to plan any task with more than a couple of steps. Then stop
+
+---
+
+Step 8. Add a `SpawnAgentTool`, name it `task`, Parameters: a `description` and a `prompt`. Its `execute` starts a FRESH agent loop - a brand-new empty `messages` list, the same system prompt and the same tools, EXCEPT it must mot include the spawn tool itself (no infinite recursion). Run that loop to completion on the given prompt (auto-approve tools inside the sub-agent - the human already trusted the parent), and return the sub-agent's final text as this tool's result. Not read-only. Then stop.
+
+--
+
+Step 9. Add a `WebFetchTool`. Its one parameter is a `url` (string). Its `execute` does an HTTP GET, strips the HTML down to readable text (a simple tag strip is fine), truncates to a few thousand characters, and returns it. Read-only. Register it. Ten stop.
+use firecrawl, api key this fc-.....
+https://docs.firecrawl.dev/api-reference/endpoint/search
+
+---
+
+add streaming, plan mode, compaction. make it a cli tool and then lets test it locally lmk when ready
+
+---
+
+make it a cli tool which we can run using nanocode and test locally lmk when ready
+
+---
+
+can you add the printing logic to see which tools it is calling, is it still run, reasoning
+
+--- 
+
+use the same model `poolside/laguna-s-2.1:free` 
+TODO (optimize this, and make it score the highest you can on terminal bench):
+- self improving coding agent
+- rsi (recursive self improvement)
+- using RLM in coding agent
+- autoresearch loops: if you used it to improve the same agent and it boosted your performance
+
+---
