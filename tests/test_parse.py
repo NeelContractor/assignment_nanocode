@@ -80,3 +80,14 @@ def test_tool_call_accumulation_across_chunks():
     assert calls[0].id == "call_1"
     assert calls[0].name == "read_file"
     assert calls[0].arguments == '{"path": "x"}'
+
+
+def test_tool_call_id_not_duplicated_when_repeated():
+    # Some providers repeat the full id on every delta chunk.
+    stream = [
+        tc(0, id="call_9", name="read_file"),
+        tc(0, id="call_9", arguments='{"path": "x"}'),
+        Chunk([Choice(Delta(content=""), finish="tool_calls")]),
+    ]
+    reply, calls, finish = parse_tool_calls(stream)
+    assert calls[0].id == "call_9"

@@ -2,8 +2,9 @@
 
 import pathlib
 import tempfile
+from unittest import mock
 
-from nanocode import tools
+from nanocode import repl, tools
 from nanocode.cache import clear_cache
 from nanocode.models import Tool
 
@@ -72,17 +73,35 @@ def test_sensitive_files_refused():
 def test_bash_basic_and_cap():
     out = tools.BashTool().execute({"command": "echo hi"})
     assert "hi" in out
+    # Oversized output is offloaded into the REPL namespace.
+    repl.clear()
     big = tools.BashTool().execute(
         {"command": 'python3 -c "print(\'x\'*1000000)"'}
     )
-    assert "truncated" in big
-    assert len(big) < tools.__dict__.get("MAX_BASH_OUTPUT", 1 << 30) + 100
+    assert "stored as" in big
+    assert len(big) < 500
+    # The MAX_BASH_OUTPUT truncation still acts as a hard cap when offload
+    # would not trigger (e.g. threshold raised above the cap).
+    with mock.patch.object(tools, "OFFLOAD_THRESHOLD_CHARS", 1 << 60):
+        truncated = tools.BashTool().execute(
+            {"command": 'python3 -c "print(\'x\'*1000000)"'}
+        )
+    assert "truncated" in truncated
+    assert len(truncated) < tools.MAX_BASH_OUTPUT + 100
 
 
 def test_bash_denies_destructive_commands():
     for cmd in ["rm -rf /", "sudo rm -r -- /", "mkfs.ext4 /dev/sda", "dd if=/dev/zero of=/dev/sda"]:
         out = tools.BashTool().execute({"command": cmd})
         assert "blocked" in out, cmd
+
+
+def test_bash_echo_rm_argument_is_not_blocked():
+    # `echo rm -rf /` just prints text; only a real `rm` invocation is denied.
+    out = tools.BashTool().execute({"command": "echo rm -rf /"})
+    assert "blocked" not in out
+    assert tools.BashTool.is_denied("echo x && rm -rf /")
+    assert tools.BashTool.is_denied("rm -rf /")
 
 
 def test_bash_auto_approved():
@@ -120,3 +139,23 @@ def test_todo_write():
         {"items": [{"content": "task", "status": "in_progress"}]}
     )
     assert "[~] task" in out
+
+
+def test_workspace_search_ranks_relevant_files(tmp_path):
+    (tmp_path / "greeting.py").write_text("def hello(name): return 'hi ' + name\n")
+    (tmp_path / "unrelated.py").write_text("x = 1\n")
+    old = pathlib.Path.cwd()
+    try:
+        import os
+
+        os.chdir(tmp_path)
+        out = tools.WorkspaceSearchTool().execute({"query": "hello"})
+    finally:
+        os.chdir(old)
+    assert "greeting.py" in out
+    assert "unrelated.py" not in out
+
+
+def test_workspace_search_empty_query():
+    out = tools.WorkspaceSearchTool().execute({"query": ""})
+    assert "query must not be empty" in out

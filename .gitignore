@@ -28,3 +28,8 @@ ENV/
 # Logs & misc temp files
 *.log
 logs/
+
+# Self-improvement experiment logs
+rsi_logs/
+autoresearch_logs/
+runs/

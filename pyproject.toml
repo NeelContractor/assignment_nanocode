@@ -18,6 +18,9 @@ dependencies = [
 dev = [
     "pytest",
 ]
+bench = [
+    "harbor>=0.1.0",
+]
 
 [project.scripts]
 nanocode = "nanocode.cli:main"

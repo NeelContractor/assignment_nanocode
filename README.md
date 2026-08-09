@@ -17,6 +17,18 @@ commands, search the web, and manage tasks — all from your terminal.
 - **Model-agnostic** — works with any OpenAI-compatible model: normalizes content
   blocks, reasoning fields, legacy `function_call`, dict-shaped streams, and
   non-streaming models; degrades gracefully if a model has no tool support
+- **RSI** — `/rsi` recursively improves the agent harness itself: one targeted
+  harness change per iteration, score-gated, with rollback on failure
+- **Autoresearch** — `/autoresearch` proposes one experiment at a time and keeps
+  only verified improvements
+- **Score gates** — print `NANOCODE_SCORE=<number>` from a verifier; higher
+  scores win, while failed or tied candidates are rolled back
+- **Recursive Language Model (RLM)** — delegates focused analysis of large
+  external files to bounded, read-only child model calls via `rlm_query`
+- **Workspace retrieval** — `workspace_search` ranks local files and returns
+  focused excerpts relevant to the current task
+- **Harbor external agent** — `nanocode.harbor_agent` runs as a Terminal Bench
+  agent (requires the optional `harbor` package)
 
 ## Requirements
 
@@ -71,6 +83,8 @@ python3 -m nanocode.cli
 | --- | --- |
 | `/plan` | Toggle plan mode (write tools disabled) |
 | `/reset` | Clear the conversation history |
+| `/rsi <goal> \| <verify_cmd> \| [iters] \| [min_delta]` | Score-gated recursive self-improvement on the harness |
+| `/autoresearch <goal> \| <verify_cmd> \| [iters] \| [min_delta]` | Score-gated propose/verify/keep/discard experiments |
 | `/help` | Show available commands |
 | `/quit` | Exit (same as `Ctrl+D`) |
 
@@ -93,6 +107,10 @@ Any other input is sent to the model as a prompt, e.g.:
 | `web_fetch` | Fetch a URL as readable text | ✅ |
 | `web_search` | Search the web for results | ✅ |
 | `task` | Spawn a sub-agent with a fresh context | |
+| `workspace_search` | Rank files & return focused excerpts (RLM) | ✅ |
+| `rlm_query` | Delegate analysis of a large file to child models | ✅ |
+| `python_repl` | Inspect stored variables in a sandboxed REPL | ✅ |
+| `recursive_query` | Answer questions about a stored variable | ✅ |
 
 Write tools prompt for approval (`y/n`); safe bash prefixes skip the prompt, and
 sub-agent behavior is controlled via the env vars above.
@@ -131,11 +149,43 @@ The codebase is split into focused modules under `nanocode/`:
 | `gitignore.py` | `.gitignore` parsing and matching |
 | `ui.py` | Terminal styling, spinner, printing |
 | `cli.py` | REPL entry point |
+| `experiment.py` | Verification, snapshots, rollback primitives |
+| `rsi.py` | Score-gated recursive self-improvement |
+| `autoresearch.py` | Score-gated propose/verify/keep loop |
+| `harbor_agent.py` | Harbor / Terminal-Bench external agent |
+| `tbench_agent.py` | Terminal-Bench `BaseAgent` integration |
+| `session_bridge.py` | Route bash/file tools into a task container |
+| `repl.py` | Persistent sandboxed Python namespace |
 
 ## Project instructions
 
-Add a `NANOCODE.md` file to the project root with custom instructions; it is
+A `NANOCODE.md` file in the project root provides custom instructions; it is
 injected into the agent's system prompt automatically.
+
+## Self-improvement
+
+Both loops are score-gated: print `NANOCODE_SCORE=<number>` from the verifier
+(clean exit required) and higher scores win. Failed or non-improving candidates
+are rolled back to a snapshot; each run is logged with its hypothesis, output,
+scores, changed files, and keep/discard decisions.
+
+Basic example (`/rsi`, compiled from any python directly for a quick check):
+
+```
+/rsi improve agent reliability | python -c "import glob, py_compile; [py_compile.compile(p, doraise=True) for p in glob.glob('*.py')]" && echo NANOCODE_SCORE=10 | 1
+```
+
+One autoresearch experiment (this rolls back because the score does not
+improve over the baseline):
+
+```
+/autoresearch improve code quality | python -c "import glob, py_compile; [py_compile.compile(p, doraise=True) for p in glob.glob('*.py')]" && echo NANOCODE_SCORE=50 | 1
+```
+
+- `/rsi` only edits the allowed harness files (`nanocode/agent.py`, `tools.py`,
+  `cli.py`, `config.py`, `harbor_agent.py`, and `NANOCODE.md`).
+- `/autoresearch` proposes one experiment at a time over the whole workspace.
+- Logs are written to `rsi_logs/` and `autoresearch_logs/` (git-ignored).
 
 ## License
 

@@ -1,7 +1,10 @@
 """Tests for helper functions: cap_output, display_args, is_sensitive, prune."""
 
+import re
+
 from nanocode.agent import prune_messages
 from nanocode.config import is_sensitive
+from nanocode.repl import clear as clear_repl, get as repl_get
 from nanocode.ui import cap_output, display_args
 
 
@@ -57,3 +60,54 @@ def test_prune_does_not_split_tool_groups():
 def test_prune_noop_when_small():
     msgs = [_msg("system"), _msg("user"), _msg("assistant")]
     assert prune_messages(msgs, max_messages=10) == msgs
+
+
+def test_prune_mutates_in_place():
+    msgs = [_msg("system", "s")] + [_msg("user")] * 50
+    returned = prune_messages(msgs, max_messages=10)
+    assert msgs is returned  # same list object, so callers ignoring the return still trim
+    assert len([m for m in msgs if m["role"] != "system"]) == 10
+
+
+def test_prune_never_orphans_tool_messages():
+    msgs = [_msg("system", "s")]
+    for i in range(20):
+        msgs += [_msg("assistant", f"tc{i}")] + [_msg("tool", f"t{i}")]
+    msgs += [_msg("user", "final")]
+    out = prune_messages(msgs, max_messages=7)
+    roles = [m["role"] for m in out]
+    for i, role in enumerate(roles):
+        if role == "tool":
+            assert roles[i - 1] == "assistant", "tool message without owning assistant"
+
+
+def test_prune_offloads_dropped_long_tool_results():
+    clear_repl()
+    msgs = [_msg("system", "s")]
+    for i in range(20):
+        msgs += [_msg("assistant", f"tc{i}")] + [_msg("tool", "x" * 1500)]
+    msgs += [_msg("user", "final")]
+    out = prune_messages(msgs, max_messages=7)
+
+    note = [
+        m
+        for m in out
+        if m["role"] == "user" and "stored in the REPL namespace" in m.get("content", "")
+    ]
+    assert note, "expected a user-role note summarizing the offloaded results"
+    # Every referenced variable is retrievable and holds the full content.
+    vars_found = re.findall(r"_var_\d+", note[0]["content"])
+    assert vars_found
+    for var in vars_found:
+        assert repl_get(var) == "x" * 1500
+
+
+def test_prune_drops_short_tool_results_outright():
+    clear_repl()
+    msgs = [_msg("system", "s")]
+    for i in range(20):
+        msgs += [_msg("assistant", f"tc{i}")] + [_msg("tool", f"t{i}")]
+    msgs += [_msg("user", "final")]
+    out = prune_messages(msgs, max_messages=7)
+    # No offload note: short tool results are simply removed.
+    assert not any("REPL namespace" in m.get("content", "") for m in out)

@@ -31,6 +31,10 @@ MAX_CACHE_ENTRIES: Final[int] = 100
 BASH_TIMEOUT: Final[int] = 30
 WEB_TIMEOUT: Final[int] = 30
 
+# Results longer than this are stored in the REPL namespace instead of being
+# returned to the model in full (see repl.store / the offload message).
+OFFLOAD_THRESHOLD_CHARS: Final[int] = 4000
+
 # Directories skipped during recursive searches.
 IGNORED_DIRS: Final[set[str]] = {
     ".git",
@@ -87,6 +91,13 @@ SUBAGENT_AUTO_APPROVE: Final[bool] = (
 )
 SUBAGENT_READONLY: Final[bool] = (
     os.environ.get("NANOCODE_SUBAGENT_READONLY", "0").strip().lower() == "1"
+)
+
+# Recursive local memory (python_repl / recursive_query tools and result
+# offloading). Set NANOCODE_RLM_ENABLED=0 to disable and fall back to plain
+# tool results for A/B testing.
+RLM_ENABLED: Final[bool] = (
+    os.environ.get("NANOCODE_RLM_ENABLED", "1").strip().lower() == "1"
 )
 
 

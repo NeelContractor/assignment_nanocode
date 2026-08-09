@@ -14,7 +14,7 @@ from typing import Any
 from openai import APIConnectionError, APIStatusError, RateLimitError
 
 from .config import MAX_HISTORY_MESSAGES, MAX_RETRIES, MODEL, client
-from . import provider
+from . import provider, repl
 from .models import AgentConfig, Tool, ToolCall
 from .ui import (
     display_args,
@@ -45,7 +45,12 @@ def get_system_prompt() -> str:
     prompt = (
         "You are nanocode, a terminal coding agent. Be concise. "
         "Prefer tools over guessing.\n"
-        "Use the todo_write tool to plan any task with more than a couple of steps.\n\n"
+        "Use the todo_write tool to plan any task with more than a couple of steps.\n"
+        "Large outputs from grep/bash/web_fetch are stored as variables "
+        "(e.g. _var_1) instead of shown in full. Use python_repl to filter or "
+        "inspect them, or recursive_query to ask questions about them, rather "
+        "than re-running the same expensive command. Don't read a stored "
+        "variable back into the conversation unless truly necessary.\n\n"
         f"Environment:\n{env_info}"
     )
 
@@ -62,10 +67,26 @@ def get_system_prompt() -> str:
 # ---------------------------------------------------------------------------
 # Conversation management
 # ---------------------------------------------------------------------------
+# Tool results below this length are dropped outright during pruning; anything
+# larger is offloaded into the REPL namespace and kept as a short pointer.
+MIN_OFFLOAD_CONTENT_LENGTH: int = 200
+
+
 def prune_messages(
     messages: list[dict[str, Any]], max_messages: int = MAX_HISTORY_MESSAGES
 ) -> list[dict[str, Any]]:
-    """Trim old history while preserving tool-call grouping and system prompt."""
+    """Trim old history in place, preserving tool-call grouping and system prompt.
+
+    Long tool results that fall outside the retained window are not lost:
+    their content is stored in the REPL namespace (via ``repl.store``) and the
+    conversation keeps a short summary note with the variable names, so the
+    assistant can still inspect them via ``python_repl``/``recursive_query``.
+    Trivially short results are dropped outright.
+
+    The list is pruned in place (``messages[:]``) so callers that ignore the
+    return value still get their history trimmed, and any ContextVar aliases
+    keep pointing at the same (now trimmed) list.
+    """
     system = [m for m in messages if m.get("role") == "system"]
     rest = [m for m in messages if m.get("role") != "system"]
 
@@ -78,7 +99,39 @@ def prune_messages(
     while start > 0 and rest[start].get("role") == "tool":
         start -= 1
 
-    return system + rest[start:]
+    # Offload dropped long tool results into the REPL namespace. The dropped
+    # tool messages themselves cannot be kept: a bare "tool" pointer would
+    # dangle (its assistant tool_calls message is gone), which providers
+    # reject. Instead we summarize the offloaded variable names once.
+    offloaded: list[str] = []
+    for m in rest[:start]:
+        if m.get("role") != "tool":
+            continue
+        content = m.get("content")
+        if not isinstance(content, str) or len(content) < MIN_OFFLOAD_CONTENT_LENGTH:
+            continue
+        offloaded.append(repl.store(content))
+
+    kept = rest[start:]
+    if offloaded:
+        note = (
+            "Earlier tool results were pruned from the conversation. Their "
+            "content is stored in the REPL namespace; inspect it with "
+            "python_repl or recursive_query if needed: "
+            + ", ".join(offloaded)
+        )
+        if kept and kept[0].get("role") == "user":
+            # Avoid two consecutive user messages: fold the note into the
+            # already-retained user message.
+            kept[0] = {
+                "role": "user",
+                "content": str(kept[0].get("content", "")) + "\n\n" + note,
+            }
+        else:
+            kept.insert(0, {"role": "user", "content": note})
+
+    messages[:] = system + kept
+    return messages
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +184,8 @@ def parse_tool_calls(stream) -> tuple[str, list[ToolCall], str | None]:
             while len(tool_calls) <= tc["index"]:
                 tool_calls.append(ToolCall(id="", name=""))
             call = tool_calls[tc["index"]]
-            call.id = provider.ensure_call_id(call.id + tc["id"], tc["index"])
+            if not call.id:
+                call.id = provider.ensure_call_id(tc["id"], tc["index"])
             call.name += tc["name"]
             call.arguments += tc["arguments"]
 

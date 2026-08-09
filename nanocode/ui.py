@@ -99,6 +99,7 @@ def print_banner() -> None:
     print("==================================================")
     print("  nanocode - a tiny terminal coding agent")
     print("  Type /help for commands, Ctrl+D to quit")
+    print("  /rsi and /autoresearch run self-improvement loops")
     print("==================================================")
 
 
@@ -107,10 +108,15 @@ def print_help() -> None:
     print(
         styled(
             "\nCommands:\n"
-            "  /plan   toggle plan mode (write tools disabled)\n"
-            "  /reset  clear the conversation history\n"
-            "  /help   show this help\n"
-            "  /quit   exit (same as Ctrl+D)\n",
+            "  /plan               toggle plan mode (write tools disabled)\n"
+            "  /reset              clear the conversation history\n"
+            "  /rsi <goal> | <verify_cmd> | [iters] | [min_delta]\n"
+            "                      score-gated recursive self-improvement on the harness\n"
+            "  /autoresearch <goal> | <verify_cmd> | [iters] | [min_delta]\n"
+            "                      score-gated propose/verify/keep/discard experiments\n"
+            "  /help               show this help\n"
+            "  /quit               exit (same as Ctrl+D)\n"
+            "\nPrint NANOCODE_SCORE=<number> from your verifier to enable optimization.\n",
             Style.DIM,
         )
     )
